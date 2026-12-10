@@ -147,16 +147,22 @@
                 if (row[key] && row[key].controller === 'cPermanentUsers') u = row[key];
             });
         });
-        var total = Number(u.total || 0), online = Number(u.online || 0);
+        var total = Number(u.total || 0);
+        var usesFortiGate = Object.prototype.hasOwnProperty.call(users, 'fortiGateWifi');
+        var live = users.fortiGateWifi;
+        var online = usesFortiGate ? (live ? live.accounts : null) : Number(u.online || 0);
+        var sessionsOnline = usesFortiGate ? (live ? live.sessions : '—') : sessions.totalCount;
+        var source = usesFortiGate ? 'FortiGate' : 'RADIUS';
+        var onlineLabel = online ?? '—';
         var percent = total ? Math.min(100, Math.round(100 * online / total)) : 0;
-        var cards = [[total,'บัญชีผู้ใช้','mint','fa-users'],[sessions.totalCount,'เซสชันออนไลน์ · RADIUS','purple','fa-wifi'],
+        var cards = [[total,'บัญชีผู้ใช้','mint','fa-users'],[sessionsOnline,'เซสชัน Wi-Fi ออนไลน์ · '+source,'purple','fa-wifi'],
             [nas.totalCount ?? '—','NAS ที่กำหนดไว้','blue','fa-server'],[profiles.totalCount ?? '—','นโยบายผู้ใช้','peach','fa-sliders']];
         var html = '<header><small>NETWORK MANAGEMENT</small><h2>Dashboard</h2></header><div class="school-stats">';
         cards.forEach(function (card) {
             html += '<article class="school-stat '+card[2]+'"><strong>'+escape(card[0])+'</strong><span>'+card[1]+'</span><i class="fa '+card[3]+'" aria-hidden="true"></i></article>';
         });
-        html += '</div><div class="school-panels"><section class="school-widget"><h3>สถานะผู้ใช้</h3><div class="school-donut" style="--online:'+percent+'%"><div><strong>'+online+' / '+total+'</strong><span>ออนไลน์ '+percent+'%</span></div></div><div class="school-legend"><span style="color:#50bc98">● ออนไลน์ '+online+'</span><span style="color:#8592a3">● ออฟไลน์ '+Math.max(0,total-online)+'</span></div></section>';
-        html += '<section class="school-widget"><h3>Traffic สะสมสูงสุดของเซสชันออนไลน์</h3><div class="school-traffic">';
+        html += '</div><div class="school-panels"><section class="school-widget"><h3>สถานะผู้ใช้</h3><div class="school-donut" style="--online:'+percent+'%"><div><strong>'+onlineLabel+' / '+total+'</strong><span>'+(online === null ? 'รอข้อมูล FortiGate' : 'ออนไลน์ '+percent+'%')+'</span></div></div><div class="school-legend"><span style="color:#50bc98">● ออนไลน์ '+onlineLabel+'</span><span style="color:#8592a3">● ออฟไลน์ '+(online === null ? '—' : Math.max(0,total-online))+'</span></div>'+(live ? '<p>FortiGate · อัปเดต '+escape(new Date(live.updatedAt).toLocaleTimeString('th-TH',{timeZone:'Asia/Bangkok',hour12:false}))+'</p>' : '')+'</section>';
+        html += '<section class="school-widget"><h3>Traffic สะสมสูงสุดจาก RADIUS Accounting</h3><div class="school-traffic">';
         var rows = sessions.items || [];
         var ranking = trafficRanking(sessions.topTraffic);
         var trafficTotal = ranking.reduce(function (sum,user) { return sum+user.total; },0);
@@ -165,7 +171,7 @@
             html += '<div class="school-traffic-row"><span class="school-traffic-rank">'+(index+1)+'</span><div class="school-traffic-detail"><div class="school-traffic-heading"><strong>'+escape(user.username)+'</strong><b>'+bytes(user.total)+'</b></div><div class="school-traffic-bar"><i style="width:'+share+'%"></i></div><div class="school-traffic-meta"><span>↓ '+bytes(user.download)+' · ↑ '+bytes(user.upload)+'</span><span>'+share+'%</span></div></div></div>';
         });
         if (!ranking.length) html += '<p class="school-empty">ยังไม่มีผู้ใช้ออนไลน์ที่มีข้อมูล Traffic</p>';
-        html += '</div></section></div><section class="school-widget school-online"><h3>เซสชันออนไลน์ที่รายงานล่าสุด</h3><p data-school-accounting-status>Accounting ใน '+escape(sessions.accountingWindowSeconds / 60)+' นาทีล่าสุด · '+escape(sessions.totalCount)+' เซสชัน'+(Number(sessions.totalCount)>rows.length ? ' · แสดงล่าสุด '+rows.length : '')+' · อัปเดต '+escape(new Date().toLocaleTimeString('th-TH',{timeZone:'Asia/Bangkok',hour12:false}))+'</p><div class="school-table-scroll"><table><thead><tr><th>ชื่อผู้ใช้</th><th>IP ผู้ใช้</th><th>IP NAS / FortiGate</th><th>เริ่มเชื่อมต่อ</th><th>เวลาที่ใช้งาน</th></tr></thead><tbody>';
+        html += '</div></section></div><section class="school-widget school-online"><h3>รายการจาก RADIUS Accounting</h3><p data-school-accounting-status>Accounting ใน '+escape(sessions.accountingWindowSeconds / 60)+' นาทีล่าสุด · '+escape(sessions.totalCount)+' เซสชัน'+(Number(sessions.totalCount)>rows.length ? ' · แสดงล่าสุด '+rows.length : '')+' · อัปเดต '+escape(new Date().toLocaleTimeString('th-TH',{timeZone:'Asia/Bangkok',hour12:false}))+'</p><div class="school-table-scroll"><table><thead><tr><th>ชื่อผู้ใช้</th><th>IP ผู้ใช้</th><th>IP NAS / FortiGate</th><th>เริ่มเชื่อมต่อ</th><th>เวลาที่ใช้งาน</th></tr></thead><tbody>';
         rows.forEach(function (row) {
             var seconds = Math.max(0, Number(row.acctsessiontime) || 0);
             var updated = accountingTime(row.acctupdatetime);

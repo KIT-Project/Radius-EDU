@@ -2,6 +2,7 @@
 
 namespace App\Controller;
 use App\Controller\AppController;
+use App\Service\FortiGateWifiSessions;
 
 use Cake\Core\Configure;
 use Cake\Core\Configure\Engine\PhpConfig;
@@ -770,7 +771,16 @@ class DashboardController extends AppController{
             
 	    if(isset($comps['cmp_permanent_users']) && $comps['cmp_permanent_users']){
             $recentAccounting = $this->request->getQuery('recent_accounting') === 'true';
-            $tUsers = $this->Counts->countPermanentUsers($cloudId, $recentAccounting);
+            $fortiGate = $recentAccounting ? FortiGateWifiSessions::configForCloud($cloudId) : null;
+            $wifi = $fortiGate !== null ? (new FortiGateWifiSessions())->read($fortiGate) : null;
+            $tUsers = $this->Counts->countPermanentUsers($cloudId, $recentAccounting, $wifi['usernames'] ?? null);
+            if ($fortiGate !== null) {
+                $this->set('fortiGateWifi', $wifi === null ? null : [
+                    'sessions' => $wifi['sessions'],
+                    'accounts' => $tUsers['online'],
+                    'updatedAt' => gmdate(DATE_ATOM),
+                ]);
+            }
             $firstRow['column1']   = 
               [
                 'name'          => 'Permanent Users',

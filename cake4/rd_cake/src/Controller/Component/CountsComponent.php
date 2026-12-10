@@ -112,7 +112,7 @@ class CountsComponent extends Component {
         return $out;
     }
     
-    public function countPermanentUsers(int $cloudId, bool $recentAccounting = false): array {
+    public function countPermanentUsers(int $cloudId, bool $recentAccounting = false, ?array $liveUsernames = null): array {
 
         $PermanentUsers = TableRegistry::getTableLocator()->get('PermanentUsers');
 
@@ -132,13 +132,17 @@ class CountsComponent extends Component {
         $accounting = $recentAccounting
             ? RadacctsTable::recentAccountingConditions('Radaccts')
             : ['Radaccts.acctstoptime IS' => null];
-        $online = (clone $base)
-            ->distinct(['PermanentUsers.id'])
-            ->innerJoin(
-                ['Radaccts' => 'radacct'], // alias => table name
-                array_merge(['Radaccts.username = PermanentUsers.username'], $accounting)
-            )
-            ->count();
+        if ($liveUsernames !== null) {
+            $online = $liveUsernames ? (clone $base)->where(['PermanentUsers.username IN' => $liveUsernames])->count() : 0;
+        } else {
+            $online = (clone $base)
+                ->distinct(['PermanentUsers.id'])
+                ->innerJoin(
+                    ['Radaccts' => 'radacct'],
+                    array_merge(['Radaccts.username = PermanentUsers.username'], $accounting)
+                )
+                ->count();
+        }
             
         // Check if admin_state column exists
         $PermanentUsers = TableRegistry::getTableLocator()->get('PermanentUsers');
