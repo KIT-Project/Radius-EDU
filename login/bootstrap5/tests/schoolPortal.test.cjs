@@ -133,12 +133,20 @@ test('success continuation broadcasts its attempt and replaces itself with Googl
 });
 
 
-test('fresh login retry targets Google in the current top-level tab', () => {
+test('fresh login retry starts a new HTTP captive-portal challenge in the top-level tab', () => {
     const html = fs.readFileSync(require('node:path').join(__dirname, '../index.html'), 'utf8');
     const retryLink = html.match(/<a\s+id="retryLogin"[^>]*>/)[0];
-    assert.match(retryLink, /href="http:\/\/www\.google\.com\/"/);
+    assert.match(retryLink, /href="http:\/\/neverssl\.com\/"/);
     assert.match(retryLink, /target="_top"/);
-    assert.doesNotMatch(retryLink, /neverssl/);
+    const { elements } = page('?Auth=Failed');
+    const retry = elements.retryLogin;
+    const first = new URL(retry.href);
+    assert.equal(first.origin, 'http://neverssl.com');
+    assert.match(first.searchParams.get('school_wifi_retry'), /^\d+-[a-f0-9]{16}$/);
+    retry.listeners.click();
+    const second = new URL(retry.href);
+    assert.equal(second.origin, first.origin);
+    assert.notEqual(second.searchParams.get('school_wifi_retry'), first.searchParams.get('school_wifi_retry'));
 });
 
 
