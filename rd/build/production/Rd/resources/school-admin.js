@@ -64,10 +64,14 @@
         (rows || []).forEach(function (row) {
             if (!row.username) return;
             var user = users.get(row.username) || {username:row.username,upload:0,download:0};
-            // RADIUS input is traffic received by the NAS from the client (upload).
-            user.upload += Math.max(0, Number(row.acctinputoctets) || 0);
-            user.download += Math.max(0, Number(row.acctoutputoctets) || 0);
-            user.total = user.upload + user.download;
+            if (row.traffic != null) {
+                user.total = (user.total || 0) + row.traffic;
+            } else {
+                // RADIUS input is traffic received by the NAS from the client (upload).
+                user.upload += Math.max(0, Number(row.acctinputoctets) || 0);
+                user.download += Math.max(0, Number(row.acctoutputoctets) || 0);
+                user.total = user.upload + user.download;
+            }
             users.set(row.username,user);
         });
         return Array.from(users.values()).filter(function (user) { return user.total > 0; })
@@ -140,6 +144,27 @@
             if (panel.isVisible(true) && Date.now()-(panel.schoolUsageUpdated || 0) >= 5000) panel.getController().fetchStats();
         });
     }
+    var wifiGroups = {
+        'Radius-Student': ['นักเรียน', '#50bc98'],
+        'Radius-Student-VIP': ['นักเรียน VIP', '#e9a127'],
+        'Radius-Teacher': ['ครู', '#9879ce']
+    };
+    function wifiGroup(name) {
+        return wifiGroups[name] || [name, '#8592a3'];
+    }
+    function wifiStatus(rows) {
+        var groups = new Map(Object.keys(wifiGroups).map(function (name) { return [name, 0]; }));
+        rows.forEach(function (row) { groups.set(row.group, (groups.get(row.group) || 0) + 1); });
+        var offset = 0, stops = [], legend = '';
+        groups.forEach(function (count, name) {
+            var group = wifiGroup(name), next = offset + count;
+            if (count) stops.push(group[1]+' '+(offset / rows.length * 100)+'% '+(next / rows.length * 100)+'%');
+            legend += '<span style="color:'+group[1]+'">● '+escape(group[0])+' '+count+'</span>';
+            offset = next;
+        });
+        return '<div class="school-donut" style="background:'+(stops.length ? 'conic-gradient('+stops.join(',')+')' : '#eaf0f6')+
+            '"><div><strong>'+rows.length+'</strong><span>เซสชัน Wi-Fi ออนไลน์</span></div></div><div class="school-legend">'+legend+'</div>';
+    }
     function render(node, users, nas, profiles, sessions) {
         var u = {};
         (users.items || []).forEach(function (row) {
@@ -147,45 +172,66 @@
                 if (row[key] && row[key].controller === 'cPermanentUsers') u = row[key];
             });
         });
-        var total = Number(u.total || 0);
+        var total = Number(u.total || 0), online = Number(u.online || 0);
         var usesFortiGate = Object.prototype.hasOwnProperty.call(users, 'fortiGateWifi');
-        var live = users.fortiGateWifi;
-        var online = usesFortiGate ? (live ? live.accounts : null) : Number(u.online || 0);
-        var sessionsOnline = usesFortiGate ? (live ? live.sessions : '—') : sessions.totalCount;
-        var source = usesFortiGate ? 'FortiGate' : 'RADIUS';
-        var onlineLabel = online ?? '—';
-        var percent = total ? Math.min(100, Math.round(100 * online / total)) : 0;
-        var cards = [[total,'บัญชีผู้ใช้','mint','fa-users'],[sessionsOnline,'เซสชัน Wi-Fi ออนไลน์ · '+source,'purple','fa-wifi'],
+        var rows = usesFortiGate ? (users.fortiGateWifi || []).slice() : (sessions.items || []);
+        var liveUnavailable = usesFortiGate && users.fortiGateWifi === null;
+        var sessionsOnline = usesFortiGate ? (liveUnavailable ? '—' : rows.length) : sessions.totalCount;
+        var cards = [[total,'บัญชีผู้ใช้','mint','fa-users'],[sessionsOnline,'เซสชัน Wi-Fi ออนไลน์','purple','fa-wifi'],
             [nas.totalCount ?? '—','NAS ที่กำหนดไว้','blue','fa-server'],[profiles.totalCount ?? '—','นโยบายผู้ใช้','peach','fa-sliders']];
         var html = '<header><small>NETWORK MANAGEMENT</small><h2>Dashboard</h2></header><div class="school-stats">';
         cards.forEach(function (card) {
             html += '<article class="school-stat '+card[2]+'"><strong>'+escape(card[0])+'</strong><span>'+card[1]+'</span><i class="fa '+card[3]+'" aria-hidden="true"></i></article>';
         });
-        html += '</div><div class="school-panels"><section class="school-widget"><h3>สถานะผู้ใช้</h3><div class="school-donut" style="--online:'+percent+'%"><div><strong>'+onlineLabel+' / '+total+'</strong><span>'+(online === null ? 'รอข้อมูล FortiGate' : 'ออนไลน์ '+percent+'%')+'</span></div></div><div class="school-legend"><span style="color:#50bc98">● ออนไลน์ '+onlineLabel+'</span><span style="color:#8592a3">● ออฟไลน์ '+(online === null ? '—' : Math.max(0,total-online))+'</span></div>'+(live ? '<p>FortiGate · อัปเดต '+escape(new Date(live.updatedAt).toLocaleTimeString('th-TH',{timeZone:'Asia/Bangkok',hour12:false}))+'</p>' : '')+'</section>';
-        html += '<section class="school-widget"><h3>Traffic สะสมสูงสุดจาก RADIUS Accounting</h3><div class="school-traffic">';
-        var rows = sessions.items || [];
-        var ranking = trafficRanking(sessions.topTraffic);
+        html += '</div><div class="school-panels"><section class="school-widget"><h3>'+(usesFortiGate ? 'สถานะเซสชัน Wi-Fi' : 'สถานะผู้ใช้')+'</h3>';
+        if (usesFortiGate) {
+            html += liveUnavailable ? '<p class="school-note">กำลังเชื่อมต่อ FortiGate อีกครั้ง</p>' : wifiStatus(rows);
+        } else {
+            var percent = total ? Math.min(100, Math.round(100 * online / total)) : 0;
+            html += '<div class="school-donut" style="--online:'+percent+'%"><div><strong>'+online+' / '+total+
+                '</strong><span>ออนไลน์ '+percent+'%</span></div></div><div class="school-legend"><span style="color:#50bc98">● ออนไลน์ '+online+
+                '</span><span style="color:#8592a3">● ออฟไลน์ '+Math.max(0,total-online)+'</span></div>';
+        }
+        html += '</section><section class="school-widget"><h3>Traffic สะสมสูงสุดของเซสชันออนไลน์</h3><div class="school-traffic">';
+        var ranking = trafficRanking(usesFortiGate ? rows.map(function (row) {
+            return {username:row.username.toLowerCase(),traffic:row.traffic};
+        }) : sessions.topTraffic);
         var trafficTotal = ranking.reduce(function (sum,user) { return sum+user.total; },0);
         ranking.slice(0,5).forEach(function (user,index) {
             var share = Math.round(user.total/trafficTotal*100);
-            html += '<div class="school-traffic-row"><span class="school-traffic-rank">'+(index+1)+'</span><div class="school-traffic-detail"><div class="school-traffic-heading"><strong>'+escape(user.username)+'</strong><b>'+bytes(user.total)+'</b></div><div class="school-traffic-bar"><i style="width:'+share+'%"></i></div><div class="school-traffic-meta"><span>↓ '+bytes(user.download)+' · ↑ '+bytes(user.upload)+'</span><span>'+share+'%</span></div></div></div>';
+            html += '<div class="school-traffic-row"><span class="school-traffic-rank">'+(index+1)+'</span><div class="school-traffic-detail"><div class="school-traffic-heading"><strong>'+escape(user.username)+'</strong><b>'+bytes(user.total)+'</b></div><div class="school-traffic-bar"><i style="width:'+share+'%"></i></div><div class="school-traffic-meta">'+
+                (usesFortiGate ? '' : '↓ '+bytes(user.download)+' · ↑ '+bytes(user.upload)+' · ')+share+'%</div></div></div>';
         });
-        if (!ranking.length) html += '<p class="school-empty">ยังไม่มีผู้ใช้ออนไลน์ที่มีข้อมูล Traffic</p>';
-        html += '</div></section></div><section class="school-widget school-online"><h3>รายการจาก RADIUS Accounting</h3><p data-school-accounting-status>Accounting ใน '+escape(sessions.accountingWindowSeconds / 60)+' นาทีล่าสุด · '+escape(sessions.totalCount)+' เซสชัน'+(Number(sessions.totalCount)>rows.length ? ' · แสดงล่าสุด '+rows.length : '')+' · อัปเดต '+escape(new Date().toLocaleTimeString('th-TH',{timeZone:'Asia/Bangkok',hour12:false}))+'</p><div class="school-table-scroll"><table><thead><tr><th>ชื่อผู้ใช้</th><th>IP ผู้ใช้</th><th>IP NAS / FortiGate</th><th>เริ่มเชื่อมต่อ</th><th>เวลาที่ใช้งาน</th></tr></thead><tbody>';
-        rows.forEach(function (row) {
-            var seconds = Math.max(0, Number(row.acctsessiontime) || 0);
-            var updated = accountingTime(row.acctupdatetime);
-            var started = accountingTime(row.acctstarttime);
-            // Anchor to the last accounting update, with start time as a fallback.
-            var anchor = Number.isFinite(updated) ? updated : (Number.isFinite(started) ? started : Date.now());
-            if (!Number.isFinite(updated) && Number.isFinite(started)) seconds = 0;
-            var startLabel = Number.isFinite(started) ? new Date(started).toLocaleString('th-TH', {
-                year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
-            }) : row.acctstarttime;
-            html += '<tr><td>'+escape(row.username)+'</td><td>'+escape(row.framedipaddress || '—')+'</td><td>'+escape(row.nasipaddress || '—')+'</td><td>'+escape(startLabel)+'</td><td data-school-seconds="'+seconds+'" data-school-anchor="'+anchor+'">'+duration(seconds + Math.max(0,(Date.now()-anchor)/1000))+'</td></tr>';
-        });
-        if (!rows.length) html += '<tr><td colspan="5" class="school-empty">ยังไม่มีผู้ใช้ออนไลน์</td></tr>';
+        if (!ranking.length) html += '<p class="school-empty">'+(liveUnavailable ? 'รอข้อมูล FortiGate' : 'ยังไม่มีเซสชันที่มีข้อมูล Traffic')+'</p>';
+        html += '</div></section></div><section class="school-widget school-online"><h3>เซสชัน Wi-Fi ออนไลน์</h3><p class="school-note" data-school-refresh-error hidden>อัปเดตไม่สำเร็จ กำลังลองใหม่</p><div class="school-table-scroll"'+(usesFortiGate ? ' style="max-height:36rem;overflow:auto"' : '')+'><table><thead><tr><th>ชื่อผู้ใช้</th><th>IP ผู้ใช้</th>'+
+            (usesFortiGate ? '<th>กลุ่ม</th><th>Traffic สะสม</th>' : '<th>IP NAS / FortiGate</th><th>เริ่มเชื่อมต่อ</th>')+'<th>เวลาที่ใช้งาน</th></tr></thead><tbody>';
+        if (usesFortiGate) {
+            rows.sort(function (a,b) { return a.duration-b.duration || a.ip.localeCompare(b.ip); });
+            rows.forEach(function (row) {
+                html += '<tr><td>'+escape(row.username)+'</td><td>'+escape(row.ip || '—')+'</td><td>'+escape(wifiGroup(row.group)[0])+
+                    '</td><td>'+bytes(row.traffic)+'</td><td>'+duration(row.duration)+'</td></tr>';
+            });
+        } else {
+            rows.forEach(function (row) {
+                var seconds = Math.max(0, Number(row.acctsessiontime) || 0);
+                var updated = accountingTime(row.acctupdatetime);
+                var started = accountingTime(row.acctstarttime);
+                var anchor = Number.isFinite(updated) ? updated : (Number.isFinite(started) ? started : Date.now());
+                if (!Number.isFinite(updated) && Number.isFinite(started)) seconds = 0;
+                var startLabel = Number.isFinite(started) ? new Date(started).toLocaleString('th-TH', {
+                    year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
+                }) : row.acctstarttime;
+                html += '<tr><td>'+escape(row.username)+'</td><td>'+escape(row.framedipaddress || '—')+'</td><td>'+escape(row.nasipaddress || '—')+'</td><td>'+escape(startLabel)+'</td><td data-school-seconds="'+seconds+'" data-school-anchor="'+anchor+'">'+duration(seconds + Math.max(0,(Date.now()-anchor)/1000))+'</td></tr>';
+            });
+        }
+        if (!rows.length) html += '<tr><td colspan="5" class="school-empty">'+(liveUnavailable ? 'รอข้อมูล FortiGate' : 'ยังไม่มีเซสชันออนไลน์')+'</td></tr>';
+        var previousTable = node.querySelector('.school-table-scroll');
+        var scrollTop = previousTable ? previousTable.scrollTop : 0;
+        var scrollLeft = previousTable ? previousTable.scrollLeft : 0;
         node.innerHTML = html + '</tbody></table></div></section>';
+        var table = node.querySelector('.school-table-scroll');
+        table.scrollTop = scrollTop;
+        table.scrollLeft = scrollLeft;
     }
     function sessionSettings(grid, record) {
         if (!record) { Ext.Msg.alert('ตั้งเวลา Session','กรุณาเลือก Profile ก่อน'); return; }
@@ -672,18 +718,18 @@
                     }).catch(function () {});
                 });
             }
-            Promise.all([
-                request('dashboard/users-items',{cloud_id:cloud,recent_accounting:'true'}),
-                request('radaccts/index',{cloud_id:cloud,only_connected:'true',recent_accounting:'true',limit:100,page:1,start:0,sort:'acctstarttime',dir:'DESC'})
-            ]).then(function (data) {
-                if (node.isConnected) render(node,data[0],details[0],details[1],data[1]);
-            }).catch(function () {
-                var status = node.querySelector('[data-school-accounting-status]');
-                if (status && !status.textContent.endsWith(' · กำลังลองใหม่')) {
-                    status.textContent += ' · กำลังลองใหม่';
-                } else if (!status && node.isConnected) {
-                    node.textContent = 'ไม่สามารถโหลด Dashboard ได้ กำลังลองใหม่';
+            request('dashboard/users-items',{cloud_id:cloud,recent_accounting:'true'}).then(function (users) {
+                if (Object.prototype.hasOwnProperty.call(users, 'fortiGateWifi')) {
+                    if (node.isConnected) render(node,users,details[0],details[1],null);
+                    return;
                 }
+                return request('radaccts/index',{cloud_id:cloud,only_connected:'true',recent_accounting:'true',limit:100,page:1,start:0,sort:'acctstarttime',dir:'DESC'}).then(function (sessions) {
+                    if (node.isConnected) render(node,users,details[0],details[1],sessions);
+                });
+            }).catch(function () {
+                var status = node.querySelector('[data-school-refresh-error]');
+                if (status) status.hidden = false;
+                else if (node.isConnected) node.textContent = 'ไม่สามารถโหลด Dashboard ได้ กำลังลองใหม่';
             }).then(function () {
                 node.schoolUpdated = Date.now();
                 node.schoolLoading = false;

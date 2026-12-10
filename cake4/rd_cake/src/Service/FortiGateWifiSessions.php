@@ -70,20 +70,24 @@ final class FortiGateWifiSessions
 
     public function summarize(array $results, array $groups): ?array
     {
-        $sessions = 0;
-        $usernames = [];
+        $sessions = [];
         foreach ($results as $row) {
             if (!is_array($row) || !is_array($row['usergroup'] ?? null) || !is_string($row['username'] ?? null)) {
                 return null;
             }
             foreach ($row['usergroup'] as $group) {
                 if (($group['type'] ?? null) === 'group' && in_array($group['name'] ?? null, $groups, true)) {
-                    $sessions++;
-                    $usernames[] = $row['username'];
+                    $sessions[] = [
+                        'username' => $row['username'],
+                        'ip' => $row['ipaddr'] ?? '',
+                        'group' => $group['name'],
+                        'duration' => max(0, (int)($row['duration_secs'] ?? 0)),
+                        'traffic' => max(0, (int)($row['traffic_vol_bytes'] ?? 0)),
+                    ];
                     break;
                 }
             }
         }
-        return ['sessions' => $sessions, 'usernames' => array_values(array_unique($usernames))];
+        return $sessions;
     }
 }

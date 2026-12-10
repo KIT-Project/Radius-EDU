@@ -771,15 +771,11 @@ class DashboardController extends AppController{
             
 	    if(isset($comps['cmp_permanent_users']) && $comps['cmp_permanent_users']){
             $recentAccounting = $this->request->getQuery('recent_accounting') === 'true';
-            $fortiGate = $recentAccounting ? FortiGateWifiSessions::configForCloud($cloudId) : null;
-            $wifi = $fortiGate !== null ? (new FortiGateWifiSessions())->read($fortiGate) : null;
-            $tUsers = $this->Counts->countPermanentUsers($cloudId, $recentAccounting, $wifi['usernames'] ?? null);
+            $fortiGate = $recentAccounting && $isRootUser ? FortiGateWifiSessions::configForCloud($cloudId) : null;
+            $tUsers = $this->Counts->countPermanentUsers($cloudId, $recentAccounting);
             if ($fortiGate !== null) {
-                $this->set('fortiGateWifi', $wifi === null ? null : [
-                    'sessions' => $wifi['sessions'],
-                    'accounts' => $tUsers['online'],
-                    'updatedAt' => gmdate(DATE_ATOM),
-                ]);
+                $this->response = $this->response->withHeader('Cache-Control', 'no-store');
+                $this->set('fortiGateWifi', (new FortiGateWifiSessions())->read($fortiGate));
             }
             $firstRow['column1']   = 
               [
