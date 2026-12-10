@@ -9,26 +9,57 @@ final class FortiGateWifiSessions
 
     public static function configForCloud(int $cloudId): ?array
     {
+        $config = self::config();
+        return ($config['cloud_id'] ?? null) === $cloudId ? $config : null;
+    }
+
+    public static function config(): ?array
+    {
         if (!is_readable(self::CONFIG)) {
             return null;
         }
 
         $config = json_decode((string)file_get_contents(self::CONFIG), true);
-        return is_array($config) && ($config['cloud_id'] ?? null) === $cloudId ? $config : null;
+        return is_array($config) ? $config : null;
     }
 
     public function read(array $config): ?array
+    {
+        $groups = $config['groups'] ?? [];
+        $results = is_array($groups) && $groups ? $this->fetch($config) : null;
+        return $results === null ? null : $this->summarize($results, $groups);
+    }
+
+    public function activeIpv4(array $config): ?array
+    {
+        $results = $this->fetch($config, true);
+        if ($results === null) {
+            return null;
+        }
+
+        $ips = [];
+        foreach ($results as $row) {
+            if (!is_array($row) || !filter_var($row['ipaddr'] ?? '', FILTER_VALIDATE_IP)) {
+                return null;
+            }
+            if (filter_var($row['ipaddr'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+                $ips[$row['ipaddr']] = true;
+            }
+        }
+        return $ips;
+    }
+
+    private function fetch(array $config, bool $allUsers = false): ?array
     {
         $origin = rtrim((string)($config['origin'] ?? ''), '/');
         $parts = parse_url($origin);
         $ip = $config['connect_ip'] ?? '';
         $caFile = $config['ca_file'] ?? '';
         $tokenFile = $config['token_file'] ?? '';
-        $groups = $config['groups'] ?? [];
         if (($parts['scheme'] ?? null) !== 'https' || empty($parts['host']) ||
             array_diff(array_keys((array)$parts), ['scheme', 'host', 'port']) ||
             !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ||
-            !is_readable($caFile) || !is_readable($tokenFile) || !is_array($groups) || !$groups) {
+            !is_readable($caFile) || !is_readable($tokenFile) || !function_exists('curl_init')) {
             return null;
         }
 
@@ -38,7 +69,8 @@ final class FortiGateWifiSessions
         }
 
         $vdom = $config['vdom'] ?? 'root';
-        $query = http_build_query(['vdom' => $vdom, 'include_wad' => 'false', 'include_fsso' => 'false']);
+        $include = $allUsers ? 'true' : 'false';
+        $query = http_build_query(['vdom' => $vdom, 'include_wad' => $include, 'include_fsso' => $include]);
         $curl = curl_init($origin . '/api/v2/monitor/user/firewall?' . $query);
         if ($curl === false || !curl_setopt_array($curl, [
             CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token, 'Accept: application/json'],
@@ -65,7 +97,7 @@ final class FortiGateWifiSessions
             return null;
         }
 
-        return $this->summarize($results, $groups);
+        return $results;
     }
 
     public function summarize(array $results, array $groups): ?array

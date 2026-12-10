@@ -6,21 +6,51 @@ declare(strict_types=1);
 
 namespace App\Command;
 
+use App\Service\FortiGateAccountingReconciler;
+use App\Service\FortiGateWifiSessions;
 use Cake\Command\Command;
 use Cake\Console\Arguments;
 use Cake\Console\ConsoleIo;
+use Cake\Console\ConsoleOptionParser;
 use Cake\Datasource\ConnectionManager;
 
 class AutoCloseSessionsCommand extends Command
 {
+    public function buildOptionParser(ConsoleOptionParser $parser): ConsoleOptionParser
+    {
+        return parent::buildOptionParser($parser)->addOption('fortigate-dry-run', [
+            'boolean' => true,
+            'help' => 'Check the FortiGate snapshot and report matching candidates without writing.',
+        ]);
+    }
+
     public function execute(Arguments $args, ConsoleIo $io): ?int
     {
+        $db = ConnectionManager::get('default');
+        $dryRun = (bool)$args->getOption('fortigate-dry-run');
+        $config = FortiGateWifiSessions::config();
+        if (!empty($config['accounting_reconciliation'])) {
+            $result = (new FortiGateAccountingReconciler())->run($db, $config, $dryRun);
+            if ($result !== null) {
+                $io->out(sprintf(
+                    'FortiGate Accounting: %d live IPs, %d candidates awaiting closure, %d confirmed, %d closed.',
+                    $result['active_ips'],
+                    $result['missing'],
+                    $result['confirmed'],
+                    $result['closed']
+                ));
+            } else {
+                $io->out('FortiGate Accounting: no verified snapshot for this run.');
+            }
+        }
+        if ($dryRun) {
+            return isset($result) ? static::CODE_SUCCESS : static::CODE_ERROR;
+        }
+
         $io->out('<comment>==============================</comment>');
         $io->out('<comment>---Stale Session Checking-----</comment>');
         $io->out('<comment>-------RADIUSdesk 2026--------</comment>');
         $io->out('<comment>______________________________</comment>');
-
-        $db = ConnectionManager::get('default');
 
         // ==========================================
         // 1. OPTIMIZATION FOR NAS DEVICES
