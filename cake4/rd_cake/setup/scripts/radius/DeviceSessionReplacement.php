@@ -1,7 +1,10 @@
 <?php
-/** Per-user serialized oldest-first replacement, confirmed by CoA and Accounting Stop. */
+/** Per-user serialized oldest-first replacement, with NAS-confirmed stale-session recovery. */
 class DeviceSessionReplacement
 {
+    private const SESSION_NOT_FOUND = 'session-not-found';
+    private const STALE_AFTER_MINUTES = 10;
+
     private PDO $db;
     private $send;
     public function __construct(PDO $db, ?callable $send = null) {
@@ -12,7 +15,15 @@ class DeviceSessionReplacement
         $s = $this->db->prepare($sql); $s->execute($params); return $s->fetchAll(PDO::FETCH_ASSOC);
     }
     private function active(string $username): array {
-        return $this->rows("SELECT nasipaddress, MIN(framedipaddress) AS framedipaddress, MIN(nasidentifier) AS nasidentifier, MIN(acctstarttime) AS oldest, MIN(radacctid) AS first_id
+        $staleAfter = self::STALE_AFTER_MINUTES;
+        return $this->rows("SELECT nasipaddress, MIN(framedipaddress) AS framedipaddress, MIN(nasidentifier) AS nasidentifier,
+                MIN(acctstarttime) AS oldest, MIN(radacctid) AS first_id, MAX(radacctid) AS last_id,
+                MIN(BINARY username) AS accounting_username,
+                COUNT(DISTINCT BINARY username) AS username_count,
+                MIN(REPLACE(REPLACE(UPPER(callingstationid),':',''),'-','')) AS mac,
+                COUNT(DISTINCT COALESCE(REPLACE(REPLACE(UPPER(callingstationid),':',''),'-',''),'')) AS mac_count,
+                COUNT(DISTINCT COALESCE(nasidentifier,'')) AS nas_count,
+                MIN(COALESCE(COALESCE(acctupdatetime,acctstarttime)<NOW()-INTERVAL $staleAfter MINUTE,0)) AS stale
             FROM radacct WHERE username=? AND acctstoptime IS NULL
             GROUP BY nasipaddress, COALESCE(CONCAT('ip:',NULLIF(NULLIF(framedipaddress,''),'0.0.0.0')),
                 CONCAT('mac:',NULLIF(LOWER(REPLACE(REPLACE(callingstationid,':',''),'-','')),'')),CONCAT('session:',acctuniqueid))
@@ -20,7 +31,7 @@ class DeviceSessionReplacement
     }
     public function replace(string $username, string $ip, string $nas): void {
         if ($username === '' || strlen($username) > 253 || preg_match('/[\x00-\x1f]/', $username)) throw new RuntimeException('Invalid user');
-        $lock = 'school-device:'.substr(hash('sha256', $username), 0, 48);
+        $lock = 'school-device:'.substr(hash('sha256', strtolower($username)), 0, 48);
         $got = $this->rows('SELECT GET_LOCK(?, 2) AS locked', [$lock]);
         if (($got[0]['locked'] ?? 0) != 1) throw new RuntimeException('Busy');
         try {
@@ -48,7 +59,9 @@ class DeviceSessionReplacement
                 }
                 if (count($settings) !== 1 || $settings[0]['type'] !== 'FortiGate-COA') throw new RuntimeException('Invalid NAS');
                 fwrite(STDERR, '[device-replacement] disconnect '.json_encode(['user'=>$username,'nas'=>$old['nasipaddress'],'old_ip'=>$old['framedipaddress']])."\n");
-                if (!(($this->send)($username, $old, $settings[0]))) throw new RuntimeException('No Disconnect ACK');
+                $reply = ($this->send)($username, $old, $settings[0]);
+                if ($reply === self::SESSION_NOT_FOUND && $this->reconcileMissingSession($old)) continue;
+                if ($reply !== true) throw new RuntimeException('No Disconnect ACK');
                 // Do not fabricate Accounting Stop. Wait briefly for the NAS to report it.
                 do {
                     $remaining = $this->rows('SELECT radacctid FROM radacct WHERE username=? AND nasipaddress=? AND framedipaddress=? AND acctstoptime IS NULL LIMIT 1',
@@ -62,7 +75,29 @@ class DeviceSessionReplacement
             $this->rows('SELECT RELEASE_LOCK(?)', [$lock]);
         }
     }
-    public function disconnect(string $username, array $old, array $nas): bool {
+    private function reconcileMissingSession(array $old): bool {
+        if (!$old['stale'] || !$this->hasUnambiguousIdentity($old)) return false;
+        $staleAfter = self::STALE_AFTER_MINUTES;
+        // A newer Start or Interim received during the request must never be closed.
+        $statement = $this->db->prepare("UPDATE radacct SET acctstoptime=COALESCE(acctupdatetime,acctstarttime),
+                acctterminatecause='Stale-Session-Reconciled'
+            WHERE BINARY username=? AND nasipaddress=? AND nasidentifier=? AND framedipaddress=?
+              AND REPLACE(REPLACE(UPPER(callingstationid),':',''),'-','')=?
+              AND radacctid BETWEEN ? AND ? AND acctstoptime IS NULL
+              AND COALESCE(acctupdatetime,acctstarttime)<NOW()-INTERVAL $staleAfter MINUTE");
+        $statement->execute([$old['accounting_username'], $old['nasipaddress'], $old['nasidentifier'],
+            $old['framedipaddress'], $old['mac'], $old['first_id'], $old['last_id']]);
+        return $statement->rowCount() > 0;
+    }
+
+    private function hasUnambiguousIdentity(array $old): bool {
+        return (int)$old['username_count'] === 1 && (int)$old['nas_count'] === 1 &&
+            (int)$old['mac_count'] === 1 && preg_match('/^[0-9A-F]{12}$/D', $old['mac'] ?? '') === 1 &&
+            preg_match('/^[^\x00-\x1f]{1,253}$/D', $old['accounting_username'] ?? '') === 1 &&
+            $old['mac'] !== '000000000000';
+    }
+
+    public function disconnect(string $username, array $old, array $nas): bool|string {
         $ip = $old['nasipaddress']; $port = (int)($nas['coa_port'] ?: 3799);
         $secret = (string)$nas['secret'];
         if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || $port < 1 || $port > 65535 ||
@@ -75,11 +110,21 @@ class DeviceSessionReplacement
             $proc = proc_open(['radclient','-x','-r','1','-t','2','-S',$path,"$ip:$port",'disconnect'],
                 [['pipe','r'],['pipe','w'],['pipe','w']], $pipes);
             if (!is_resource($proc)) throw new RuntimeException('Transport unavailable');
+            $station = '';
+            if ($this->hasUnambiguousIdentity($old)) {
+                $username = $old['accounting_username'];
+                $station = 'Calling-Station-Id = "'.implode('-', str_split($old['mac'], 2))."\"\n";
+            }
             $user = str_replace(['\\','"'], ['\\\\','\\"'], $username);
-            fwrite($pipes[0], "User-Name = \"$user\"\nFramed-IP-Address = ".$old['framedipaddress']."\nEvent-Timestamp = ".time()."\nMessage-Authenticator = 0x00000000000000000000000000000000\n");
+            fwrite($pipes[0], "User-Name = \"$user\"\n".$station."Framed-IP-Address = ".$old['framedipaddress']."\nEvent-Timestamp = ".time()."\nMessage-Authenticator = 0x00000000000000000000000000000000\n");
             fclose($pipes[0]); $out = stream_get_contents($pipes[1]); stream_get_contents($pipes[2]);
             fclose($pipes[1]); fclose($pipes[2]); $code = proc_close($proc);
-            return $code === 0 && preg_match('/Received\s+Disconnect-ACK\b/', $out) === 1;
+            if ($code === 0 && preg_match('/^Received Disconnect-ACK\b/m', $out)) return true;
+            // radclient decodes reply attributes only after verifying the response authenticator.
+            if (preg_match('/^Received Disconnect-NAK\b[^\r\n]*\R(?:[ \t]+[^\r\n]*\R)*?[ \t]+Error-Cause\s*=\s*(?:Session-Context-Not-Found|503)[ \t]*$/m', $out)) {
+                return self::SESSION_NOT_FOUND;
+            }
+            return false;
         } finally { fclose($file); }
     }
 }

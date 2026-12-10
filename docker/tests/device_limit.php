@@ -67,8 +67,9 @@ try {
             }
             if(ord($packet[0])!==40 || $u!==$username || !$clientIp) exit(3);
             $mode=trim(file_get_contents($modeFile));
-            $head=chr($mode==='nak' ? 42 : 41).$packet[1].pack('n',20);
-            $reply=$head.md5($head.substr($packet,4,16).($mode==='forged' ? 'incorrect-fixture' : 'replacement-fixture'),true);
+            $attributes = $mode==='missing' ? pack('CCN',101,6,503) : '';
+            $head=chr(in_array($mode,['nak','missing'],true) ? 42 : 41).$packet[1].pack('n',20+strlen($attributes));
+            $reply=$head.md5($head.substr($packet,4,16).$attributes.($mode==='forged' ? 'incorrect-fixture' : 'replacement-fixture'),true).$attributes;
             stream_socket_sendto($socket,$reply,0,$peer);
             if ($mode!=='normal') continue;
             // Simulated NAS Accounting Stop, scoped strictly to this fixture.
@@ -83,6 +84,16 @@ try {
     file_put_contents($modeFile,'nak');
     $auth('Authenticated NAK rejected','Access-Reject');
     $assert(count($active())===3,'NAK preserves active rows');
+    file_put_contents($modeFile,'missing');
+    $auth('Session not found for a recently updated device rejects','Access-Reject');
+    $assert(count($active())===3,'Missing context preserves fresh accounting');
+    $db->execute("UPDATE radacct SET acctupdatetime=NOW()-INTERVAL 11 MINUTE WHERE username=? AND framedipaddress='192.0.2.1'",[$username]);
+    $auth('An authenticated missing-context reply frees a stale device slot','Access-Accept');
+    $assert(array_column($active(),'framedipaddress')===['192.0.2.2','192.0.2.3'],'Only the confirmed stale device was reconciled');
+    $row=$db->execute("SELECT acctstoptime,acctupdatetime,acctterminatecause FROM radacct WHERE username=? AND framedipaddress='192.0.2.1'",[$username])->fetch('assoc');
+    $assert($row['acctstoptime']===$row['acctupdatetime'] && $row['acctterminatecause']==='Stale-Session-Reconciled',
+        'Reconciliation records last seen time and its own termination reason');
+    $add('192.0.2.1',180);
     file_put_contents($modeFile,'normal');
     $auth('Fourth device accepts after authenticated Disconnect ACK and Stop','Access-Accept');
     $assert(array_column($active(),'framedipaddress')===['192.0.2.2','192.0.2.3'],'Oldest IP evicted; newer IPs preserved despite shared MAC');

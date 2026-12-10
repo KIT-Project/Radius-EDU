@@ -285,9 +285,12 @@ The NAS must be configured as `FortiGate-COA` with the correct shared secret and
 CoA port (normally UDP 3799). Dynamic clients are matched by NAS identifier and
 user cloud; static NAS entries match the recorded NAS IP or identifier in the
 same cloud (or global cloud -1). Ambiguous or unsupported NAS settings, invalid
-responses and missing Accounting Stop reject the new login. The helper never
-fabricates stopped accounting rows. If Stop arrives after the short wait, retry
-the login. This requires reliable Accounting Start/Interim/Stop delivery.
+responses and missing Accounting Stop reject the new login. If Stop arrives
+after the short wait, retry the login. When a full account has a device with no
+accounting update for more than ten minutes, the helper can reconcile it after
+FortiGate sends a verified Disconnect-NAK with Error-Cause 503 for its recorded
+username, MAC, and IP. The accounting record retains the last seen time and is
+marked `Stale-Session-Reconciled`. A newer Start or Interim is protected.
 
 Device identity is NAS/IP because FortiGate can report a shared MAC for different
 clients. Duplicate active rows for one NAS/IP count once; closed rows are ignored.
