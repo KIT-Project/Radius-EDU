@@ -140,40 +140,7 @@
             if (panel.isVisible(true) && Date.now()-(panel.schoolUsageUpdated || 0) >= 5000) panel.getController().fetchStats();
         });
     }
-    function requestTraffic(cloud) {
-        var rows = [];
-        function page(offset) {
-            return request('radaccts/index',{cloud_id:cloud,limit:500,page:offset/500+1,start:offset,
-                sort:'radacctid',dir:'ASC',only_connected:'',filter:'[]'}).then(function (data) {
-                rows = rows.concat(data.items || []);
-                if (offset+500 < Number(data.totalCount) && (data.items || []).length) return page(offset+500);
-                return {items:rows};
-            });
-        }
-        return Promise.all([
-            page(0).catch(function () { return null; }),
-            requestUsage({cloud_id:cloud,type:'realm',username:0,span:'day'})
-                .catch(function () { return null; })
-        ]).then(function (data) {
-            // Data Usage already aggregates received accounting counters in UserStats.
-            // Prefer the higher available total per user; never add the same counters twice.
-            if (!data[0] && !data[1]) throw new Error('Traffic APIs unavailable');
-            var combined = new Map();
-            trafficRanking((data[0] || {}).items).forEach(function (user) { combined.set(user.username,user); });
-            (((data[1] || {}).data || {}).top || []).forEach(function (row) {
-                var upload = Math.max(0,Number(row.data_in) || 0);
-                var download = Math.max(0,Number(row.data_out) || 0);
-                var current = combined.get(row.username);
-                if (!current || upload+download > current.total) {
-                    combined.set(row.username,{username:row.username,upload:upload,download:download,total:upload+download});
-                }
-            });
-            return {items:Array.from(combined.values()).map(function (user) {
-                return {username:user.username,acctinputoctets:user.upload,acctoutputoctets:user.download};
-            })};
-        });
-    }
-    function render(node, users, nas, profiles, sessions, traffic) {
+    function render(node, users, nas, profiles, sessions) {
         var u = {};
         (users.items || []).forEach(function (row) {
             Object.keys(row).forEach(function (key) {
@@ -182,26 +149,23 @@
         });
         var total = Number(u.total || 0), online = Number(u.online || 0);
         var percent = total ? Math.min(100, Math.round(100 * online / total)) : 0;
-        var cards = [[total,'บัญชีผู้ใช้','mint','fa-users'],[online+' / '+total,'บัญชีออนไลน์ / บัญชีทั้งหมด','purple','fa-wifi'],
+        var cards = [[total,'บัญชีผู้ใช้','mint','fa-users'],[sessions.totalCount,'เซสชันออนไลน์ · RADIUS','purple','fa-wifi'],
             [nas.totalCount ?? '—','NAS ที่กำหนดไว้','blue','fa-server'],[profiles.totalCount ?? '—','นโยบายผู้ใช้','peach','fa-sliders']];
         var html = '<header><small>NETWORK MANAGEMENT</small><h2>Dashboard</h2></header><div class="school-stats">';
         cards.forEach(function (card) {
             html += '<article class="school-stat '+card[2]+'"><strong>'+escape(card[0])+'</strong><span>'+card[1]+'</span><i class="fa '+card[3]+'" aria-hidden="true"></i></article>';
         });
         html += '</div><div class="school-panels"><section class="school-widget"><h3>สถานะผู้ใช้</h3><div class="school-donut" style="--online:'+percent+'%"><div><strong>'+online+' / '+total+'</strong><span>ออนไลน์ '+percent+'%</span></div></div><div class="school-legend"><span style="color:#50bc98">● ออนไลน์ '+online+'</span><span style="color:#8592a3">● ออฟไลน์ '+Math.max(0,total-online)+'</span></div></section>';
-        html += '<section class="school-widget"><h3>ผู้ใช้ที่ใช้ Traffic สูงสุด</h3><div class="school-traffic">';
+        html += '<section class="school-widget"><h3>Traffic สะสมสูงสุดของเซสชันออนไลน์</h3><div class="school-traffic">';
         var rows = sessions.items || [];
-        var onlineNames = new Set(rows.map(function (row) { return String(row.username).toLowerCase(); }));
-        var ranking = trafficRanking(traffic && traffic.items).filter(function (user) {
-            return onlineNames.has(user.username.toLowerCase());
-        });
+        var ranking = trafficRanking(sessions.topTraffic);
         var trafficTotal = ranking.reduce(function (sum,user) { return sum+user.total; },0);
         ranking.slice(0,5).forEach(function (user,index) {
             var share = Math.round(user.total/trafficTotal*100);
             html += '<div class="school-traffic-row"><span class="school-traffic-rank">'+(index+1)+'</span><div class="school-traffic-detail"><div class="school-traffic-heading"><strong>'+escape(user.username)+'</strong><b>'+bytes(user.total)+'</b></div><div class="school-traffic-bar"><i style="width:'+share+'%"></i></div><div class="school-traffic-meta"><span>↓ '+bytes(user.download)+' · ↑ '+bytes(user.upload)+'</span><span>'+share+'%</span></div></div></div>';
         });
         if (!ranking.length) html += '<p class="school-empty">ยังไม่มีผู้ใช้ออนไลน์ที่มีข้อมูล Traffic</p>';
-        html += '</div></section></div><section class="school-widget school-online"><h3>เซสชันออนไลน์ที่รายงานล่าสุด</h3><p>Accounting ใน 3 นาทีล่าสุด · '+escape(sessions.totalCount)+' เซสชัน'+(Number(sessions.totalCount)>rows.length ? ' · แสดงล่าสุด '+rows.length : '')+' · อัปเดต '+escape(new Date().toLocaleTimeString('th-TH',{timeZone:'Asia/Bangkok',hour12:false}))+'</p><div class="school-table-scroll"><table><thead><tr><th>ชื่อผู้ใช้</th><th>IP ผู้ใช้</th><th>IP NAS / FortiGate</th><th>เริ่มเชื่อมต่อ</th><th>เวลาที่ใช้งาน</th></tr></thead><tbody>';
+        html += '</div></section></div><section class="school-widget school-online"><h3>เซสชันออนไลน์ที่รายงานล่าสุด</h3><p data-school-accounting-status>Accounting ใน '+escape(sessions.accountingWindowSeconds / 60)+' นาทีล่าสุด · '+escape(sessions.totalCount)+' เซสชัน'+(Number(sessions.totalCount)>rows.length ? ' · แสดงล่าสุด '+rows.length : '')+' · อัปเดต '+escape(new Date().toLocaleTimeString('th-TH',{timeZone:'Asia/Bangkok',hour12:false}))+'</p><div class="school-table-scroll"><table><thead><tr><th>ชื่อผู้ใช้</th><th>IP ผู้ใช้</th><th>IP NAS / FortiGate</th><th>เริ่มเชื่อมต่อ</th><th>เวลาที่ใช้งาน</th></tr></thead><tbody>';
         rows.forEach(function (row) {
             var seconds = Math.max(0, Number(row.acctsessiontime) || 0);
             var updated = accountingTime(row.acctupdatetime);
@@ -693,31 +657,27 @@
             if (node.schoolLoading || (!force && Date.now() - (node.schoolUpdated || 0) < 5000)) return;
             node.schoolLoading = true;
             var cloud = node.dataset.schoolDashboard;
-            // Historical traffic aggregation should not delay the live accounting refresh.
-            if (!node.schoolDetailLoading && Date.now() - (node.schoolDetailTime || 0) >= 60000) {
-                node.schoolDetailLoading = true;
+            var details = node.schoolDetails || (node.schoolDetails = [{}, {}]);
+            if (Date.now() - (node.schoolDetailTime || 0) >= 60000) {
                 node.schoolDetailTime = Date.now();
-                Promise.allSettled([
-                    request('nas/index',{cloud_id:cloud,limit:1,page:1,start:0}),
-                    request('profiles/index',{cloud_id:cloud,limit:1,page:1,start:0}),
-                    requestTraffic(cloud)
-                ]).then(function (results) {
-                    var details = node.schoolDetails || [{}, {}, {}];
-                    results.forEach(function (result, index) {
-                        if (result.status === 'fulfilled') details[index] = result.value;
-                    });
-                    node.schoolDetails = details;
-                    node.schoolDetailLoading = false;
+                ['nas/index', 'profiles/index'].forEach(function (endpoint, index) {
+                    request(endpoint,{cloud_id:cloud,limit:1,page:1,start:0}).then(function (result) {
+                        details[index] = result;
+                    }).catch(function () {});
                 });
             }
             Promise.all([
                 request('dashboard/users-items',{cloud_id:cloud,recent_accounting:'true'}),
                 request('radaccts/index',{cloud_id:cloud,only_connected:'true',recent_accounting:'true',limit:100,page:1,start:0,sort:'acctstarttime',dir:'DESC'})
             ]).then(function (data) {
-                var details = node.schoolDetails || [{}, {}, {}];
-                if (node.isConnected) render(node,data[0],details[0],details[1],data[1],details[2]);
+                if (node.isConnected) render(node,data[0],details[0],details[1],data[1]);
             }).catch(function () {
-                if (node.isConnected && !node.schoolUpdated) node.textContent = 'ไม่สามารถโหลด Dashboard ได้';
+                var status = node.querySelector('[data-school-accounting-status]');
+                if (status && !status.textContent.endsWith(' · กำลังลองใหม่')) {
+                    status.textContent += ' · กำลังลองใหม่';
+                } else if (!status && node.isConnected) {
+                    node.textContent = 'ไม่สามารถโหลด Dashboard ได้ กำลังลองใหม่';
+                }
             }).then(function () {
                 node.schoolUpdated = Date.now();
                 node.schoolLoading = false;

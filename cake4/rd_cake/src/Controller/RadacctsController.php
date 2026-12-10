@@ -462,8 +462,28 @@ class RadacctsController extends AppController {
         if(!$this->_build_common_query($query, $user)){
         	return;
         }
-        if ($only_connected === 'true' && $this->request->getQuery('recent_accounting') === 'true') {
+        $dashboardAccounting = $only_connected === 'true' &&
+            $this->request->getQuery('recent_accounting') === 'true';
+        if ($dashboardAccounting) {
             $query->where(\App\Model\Table\RadacctsTable::recentAccountingConditions($this->workingModel));
+            $traffic = clone $query;
+            $alias = $this->workingModel;
+            $username = "$alias.username";
+            $traffic
+                ->select([
+                    'username' => $username,
+                    'acctinputoctets' => $traffic->func()->sum("$alias.acctinputoctets"),
+                    'acctoutputoctets' => $traffic->func()->sum("$alias.acctoutputoctets"),
+                ], true)
+                ->group([$username])
+                ->orderDesc($traffic->newExpr(
+                    "SUM(COALESCE($alias.acctinputoctets, 0) + COALESCE($alias.acctoutputoctets, 0))"
+                ), true)
+                ->orderAsc($username)
+                ->limit(5)
+                ->disableHydration();
+            $this->set('topTraffic', $traffic->all()->toList());
+            $this->set('accountingWindowSeconds', \App\Model\Table\RadacctsTable::RECENT_ACCOUNTING_SECONDS);
         }
         
         //==== TIMEZONE ======
@@ -504,7 +524,7 @@ class RadacctsController extends AppController {
         $totalInOut = 0;
         $activeData = false;
         
-        if($this->workingModel == $this->main_model){
+        if($this->workingModel == $this->main_model && !$dashboardAccounting){
             $activeData = true;
             $query_total = $this->{$this->workingModel}->find();
             if(!$this->_build_common_query($query_total, $user,true)){

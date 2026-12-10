@@ -5,7 +5,7 @@ use Cake\ORM\Table;
 
 class RadacctsTable extends Table {
 
-    public const RECENT_ACCOUNTING_SECONDS = 180;
+    public const RECENT_ACCOUNTING_SECONDS = 900;
 
     public static function recentAccountingConditions(string $alias): array {
         $cutoff = FrozenTime::now('UTC')->subSeconds(self::RECENT_ACCOUNTING_SECONDS)->format('Y-m-d H:i:s');
