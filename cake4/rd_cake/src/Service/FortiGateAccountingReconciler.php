@@ -40,7 +40,7 @@ final class FortiGateAccountingReconciler
             $placeholders = implode(',', array_fill(0, count($realms), '?'));
             $staleAfter = self::STALE_MINUTES;
             $rows = $db->execute(
-                "SELECT radacctid, framedipaddress, acctstarttime, acctupdatetime
+                "SELECT radacctid, username, framedipaddress, acctstarttime, acctupdatetime
                  FROM radacct
                  WHERE nasipaddress = ? AND nasidentifier = ? AND realm IN ($placeholders)
                    AND acctstoptime IS NULL
@@ -56,11 +56,14 @@ final class FortiGateAccountingReconciler
             $confirmed = [];
             foreach ($rows as $row) {
                 $ip = $row['framedipaddress'];
-                if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || $ip === '0.0.0.0' || isset($ips[$ip])) {
+                $username = $row['username'];
+                if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || $ip === '0.0.0.0' ||
+                    !is_string($username) || $username === '' ||
+                    isset($ips[$ip]['']) || isset($ips[$ip][strtolower($username)])) {
                     continue;
                 }
                 $id = (int)$row['radacctid'];
-                $identity = [$ip, $row['acctstarttime'], $row['acctupdatetime']];
+                $identity = [$username, $ip, $row['acctstarttime'], $row['acctupdatetime']];
                 $missing[$id] = $identity;
                 if (($previousRows[$id] ?? null) === $identity) {
                     $confirmed[$id] = $identity;
@@ -69,16 +72,17 @@ final class FortiGateAccountingReconciler
 
             $closed = 0;
             if (!$dryRun) {
-                foreach (array_slice($confirmed, 0, self::MAX_CLOSE_PER_RUN, true) as $id => [$ip, $start, $update]) {
+                foreach (array_slice($confirmed, 0, self::MAX_CLOSE_PER_RUN, true) as $id => [$username, $ip, $start, $update]) {
                     // A Start, Interim or Stop received since the snapshot takes precedence.
                     $affected = $db->execute(
                         "UPDATE radacct
                          SET acctstoptime = COALESCE(acctupdatetime, acctstarttime),
                              acctterminatecause = 'FortiGate-Session-Reconciled'
                          WHERE radacctid = ? AND nasipaddress = ? AND nasidentifier = ?
-                           AND framedipaddress = ? AND acctstarttime <=> ? AND acctupdatetime <=> ?
+                           AND BINARY username = ? AND framedipaddress = ?
+                           AND acctstarttime <=> ? AND acctupdatetime <=> ?
                            AND acctstoptime IS NULL",
-                        [$id, $nasIp, $nasIdentifier, $ip, $start, $update]
+                        [$id, $nasIp, $nasIdentifier, $username, $ip, $start, $update]
                     )->rowCount();
                     $closed += $affected;
                     unset($missing[$id]);

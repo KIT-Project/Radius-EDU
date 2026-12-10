@@ -42,8 +42,15 @@ final class FortiGateWifiSessions
             if (!is_array($row) || !filter_var($row['ipaddr'] ?? '', FILTER_VALIDATE_IP)) {
                 return null;
             }
-            if (filter_var($row['ipaddr'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-                $ips[$row['ipaddr']] = true;
+            if (!filter_var($row['ipaddr'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+                continue;
+            }
+            $ip = $row['ipaddr'];
+            if (($row['type'] ?? null) !== 'auth_logon' ||
+                !is_string($row['username'] ?? null) || trim($row['username']) === '') {
+                $ips[$ip][''] = true;
+            } else {
+                $ips[$ip][strtolower($row['username'])] = true;
             }
         }
         return $ips;
