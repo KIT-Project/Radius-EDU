@@ -462,6 +462,9 @@ class RadacctsController extends AppController {
         if(!$this->_build_common_query($query, $user)){
         	return;
         }
+        if ($only_connected === 'true' && $this->request->getQuery('recent_accounting') === 'true') {
+            $query->where(\App\Model\Table\RadacctsTable::recentAccountingConditions($this->workingModel));
+        }
         
         //==== TIMEZONE ======
         $tz = 'UTC';

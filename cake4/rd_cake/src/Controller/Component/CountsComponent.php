@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Controller\Component;
 
+use App\Model\Table\RadacctsTable;
 use Cake\Controller\Component;
 use Cake\Controller\ComponentRegistry; 
 
@@ -111,7 +112,7 @@ class CountsComponent extends Component {
         return $out;
     }
     
-    public function countPermanentUsers(int $cloudId): array {
+    public function countPermanentUsers(int $cloudId, bool $recentAccounting = false): array {
 
         $PermanentUsers = TableRegistry::getTableLocator()->get('PermanentUsers');
 
@@ -128,14 +129,14 @@ class CountsComponent extends Component {
 
         // Online = users with at least one open session
         // Use DISTINCT to avoid double-counting users with multiple open sessions
+        $accounting = $recentAccounting
+            ? RadacctsTable::recentAccountingConditions('Radaccts')
+            : ['Radaccts.acctstoptime IS' => null];
         $online = (clone $base)
             ->distinct(['PermanentUsers.id'])
             ->innerJoin(
                 ['Radaccts' => 'radacct'], // alias => table name
-                [
-                    'Radaccts.username = PermanentUsers.username',
-                    'Radaccts.acctstoptime IS' => null,
-                ]
+                array_merge(['Radaccts.username = PermanentUsers.username'], $accounting)
             )
             ->count();
             

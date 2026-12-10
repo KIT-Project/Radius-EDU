@@ -769,7 +769,8 @@ class DashboardController extends AppController{
         $firstRow = [];  
             
 	    if(isset($comps['cmp_permanent_users']) && $comps['cmp_permanent_users']){
-            $tUsers = $this->Counts->countPermanentUsers($cloudId);
+            $recentAccounting = $this->request->getQuery('recent_accounting') === 'true';
+            $tUsers = $this->Counts->countPermanentUsers($cloudId, $recentAccounting);
             $firstRow['column1']   = 
               [
                 'name'          => 'Permanent Users',
