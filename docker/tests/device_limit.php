@@ -109,14 +109,24 @@ try {
     $auth('Unlimited mode accepts without eviction','Access-Accept');
     $assert(count($active())===1,'Unlimited preserves existing sessions');
     $entity=$table->patchEntity($entity,['session_limit'=>1]);$table->saveOrFail($entity);
-    $service=new DeviceSessionReplacement($pdo,fn()=>true);
-    try {$service->replace($username,'192.0.2.7',$nasIp);throw new LogicException('Missing Stop allowed');}
-    catch(RuntimeException $e) {$assert($e->getMessage()==='Missing Accounting Stop','ACK without Accounting Stop fails closed');}
-    $assert(count($active())===1,'ACK alone never fabricates Accounting Stop');
+    $service=new DeviceSessionReplacement($pdo,function () use ($db,$username) {
+        $db->execute("UPDATE radacct SET acctsessiontime=acctsessiontime+1 WHERE username=? AND acctstoptime IS NULL",[$username]);
+        return true;
+    });
+    try {$service->replace($username,'192.0.2.7',$nasIp);throw new LogicException('Changed session closed');}
+    catch(RuntimeException $e) {$assert($e->getMessage()==='Missing Accounting Stop','ACK cannot close accounting that changed during disconnect');}
+    $assert(count($active())===1,'Concurrent accounting is preserved');
+    file_put_contents($modeFile,'ack-only');
+    $auth('Verified ACK releases an unchanged slot when Accounting Stop is delayed','Access-Accept','device-limit-fixture','192.0.2.7');
+    $row=$db->execute("SELECT acctstoptime,acctterminatecause FROM radacct WHERE username=? AND framedipaddress='192.0.2.5' ORDER BY radacctid DESC LIMIT 1",[$username])->fetch('assoc');
+    $assert(count($active())===0 && $row['acctstoptime'] && $row['acctterminatecause']==='FortiGate-Disconnect-ACK',
+        'Verified ACK closes the exact old row and records the confirmation source');
+    $add('192.0.2.5');
     $db->insert('dynamic_clients',['nasidentifier'=>'FortiGate-Test','name'=>$username,'cloud_id'=>$source->cloud_id,'type'=>'FortiGate-COA','created'=>date('Y-m-d H:i:s'),'modified'=>date('Y-m-d H:i:s')]);
     $dynamicId=$db->execute('SELECT id FROM dynamic_clients WHERE name=?',[$username])->fetch('assoc')['id'];
     foreach(['secret'=>'replacement-fixture','coa_port'=>'19399'] as $key=>$value) $db->insert('dynamic_client_settings',['dynamic_client_id'=>$dynamicId,'name'=>$key,'value'=>$value,'created'=>date('Y-m-d H:i:s'),'modified'=>date('Y-m-d H:i:s')]);
     $db->update('nas',['secret'=>'deliberately-incorrect-fixture'],['id'=>$nasId]);
+    file_put_contents($modeFile,'normal');
     $auth('Dynamic NAS reads its own secret and CoA port','Access-Accept');
     $assert(count($active())===0,'Dynamic NAS replacement closes old session');
     echo "All replacement tests passed\n";

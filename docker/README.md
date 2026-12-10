@@ -274,8 +274,10 @@ so no database migration is required.
 
 For non-EAP requests from NAS identifiers beginning with `FortiGate`, RADIUS
 checks the limit after successful password verification. When all slots are in
-use, it sends Disconnect-Request for the oldest active NAS/IP, waits for a valid
-Disconnect-ACK and real Accounting Stop, and then accepts the new login. For
+use, it sends Disconnect-Request for the oldest active NAS/IP and requires a valid
+Disconnect-ACK before releasing its slot. A matching Accounting Stop takes
+priority. If the Stop is delayed, a verified ACK can close an exact, unchanged
+accounting snapshot with reason `FortiGate-Disconnect-ACK`. For
 example, with a limit of 3, the fourth device replaces the oldest of the first
 three. Wrong passwords never disconnect existing devices. No logout page is
 required. Lowering the limit takes effect on the next successful login and can
@@ -284,9 +286,9 @@ remove multiple old devices to make room.
 The NAS must be configured as `FortiGate-COA` with the correct shared secret and
 CoA port (normally UDP 3799). Dynamic clients are matched by NAS identifier and
 user cloud; static NAS entries match the recorded NAS IP or identifier in the
-same cloud (or global cloud -1). Ambiguous or unsupported NAS settings, invalid
-responses and missing Accounting Stop reject the new login. If Stop arrives
-after the short wait, retry the login. When a full account has a device with no
+same cloud (or global cloud -1). Ambiguous or unsupported NAS settings and
+invalid responses reject the new login. If the snapshot cannot be identified
+or changes while waiting, the helper still requires an Accounting Stop. When a full account has a device with no
 accounting update for more than ten minutes, the helper can reconcile it after
 FortiGate sends a verified Disconnect-NAK with Error-Cause 503 for its recorded
 username, MAC, and IP. The accounting record retains the last seen time and is

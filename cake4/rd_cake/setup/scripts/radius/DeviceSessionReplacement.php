@@ -58,23 +58,56 @@ class DeviceSessionReplacement
                         [$old['nasipaddress'], $old['nasidentifier'], $users[0]['cloud_id']]);
                 }
                 if (count($settings) !== 1 || $settings[0]['type'] !== 'FortiGate-COA') throw new RuntimeException('Invalid NAS');
+                $snapshot = $this->disconnectSnapshot($old);
                 fwrite(STDERR, '[device-replacement] disconnect '.json_encode(['user'=>$username,'nas'=>$old['nasipaddress'],'old_ip'=>$old['framedipaddress']])."\n");
                 $reply = ($this->send)($username, $old, $settings[0]);
                 if ($reply === self::SESSION_NOT_FOUND && $this->reconcileMissingSession($old)) continue;
                 if ($reply !== true) throw new RuntimeException('No Disconnect ACK');
-                // Do not fabricate Accounting Stop. Wait briefly for the NAS to report it.
+                // Give native Accounting Stop priority. A verified ACK can close an exact, unchanged snapshot.
+                $stopDeadline = $snapshot ? min($deadline, microtime(true) + 0.5) : $deadline;
+                $session = [$username, $old['nasipaddress'], $old['framedipaddress']];
+                $open = 'SELECT radacctid FROM radacct WHERE username=? AND nasipaddress=? AND framedipaddress=? AND acctstoptime IS NULL LIMIT 1';
                 do {
-                    $remaining = $this->rows('SELECT radacctid FROM radacct WHERE username=? AND nasipaddress=? AND framedipaddress=? AND acctstoptime IS NULL LIMIT 1',
-                        [$username, $old['nasipaddress'], $old['framedipaddress']]);
+                    $remaining = $this->rows($open, $session);
                     if (!$remaining) break;
                     usleep(100000);
-                } while (microtime(true) < $deadline);
+                } while (microtime(true) < $stopDeadline);
+                if ($remaining && $snapshot) {
+                    $this->closeAcknowledgedSessions($snapshot, $old);
+                    $remaining = $this->rows($open, $session);
+                }
                 if ($remaining) throw new RuntimeException('Missing Accounting Stop');
             }
         } finally {
             $this->rows('SELECT RELEASE_LOCK(?)', [$lock]);
         }
     }
+    private function disconnectSnapshot(array $old): array {
+        if (!$this->hasUnambiguousIdentity($old)) return [];
+
+        return $this->rows("SELECT radacctid, acctuniqueid, acctstarttime, acctupdatetime, acctsessiontime,
+                acctinputoctets, acctoutputoctets
+            FROM radacct WHERE BINARY username=? AND nasipaddress=? AND nasidentifier=? AND framedipaddress=?
+              AND REPLACE(REPLACE(UPPER(callingstationid),':',''),'-','')=?
+              AND radacctid BETWEEN ? AND ? AND acctstoptime IS NULL",
+            [$old['accounting_username'], $old['nasipaddress'], $old['nasidentifier'], $old['framedipaddress'],
+                $old['mac'], $old['first_id'], $old['last_id']]);
+    }
+
+    private function closeAcknowledgedSessions(array $snapshot, array $old): void {
+        $statement = $this->db->prepare("UPDATE radacct
+            SET acctstoptime=NOW(), acctterminatecause='FortiGate-Disconnect-ACK'
+            WHERE radacctid=? AND acctuniqueid=? AND acctstarttime <=> ? AND acctupdatetime <=> ?
+              AND acctsessiontime <=> ? AND acctinputoctets <=> ? AND acctoutputoctets <=> ?
+              AND BINARY username=? AND nasipaddress=? AND nasidentifier=? AND framedipaddress=?
+              AND REPLACE(REPLACE(UPPER(callingstationid),':',''),'-','')=? AND acctstoptime IS NULL");
+        foreach ($snapshot as $row) {
+            $statement->execute([$row['radacctid'], $row['acctuniqueid'], $row['acctstarttime'], $row['acctupdatetime'],
+                $row['acctsessiontime'], $row['acctinputoctets'], $row['acctoutputoctets'],
+                $old['accounting_username'], $old['nasipaddress'], $old['nasidentifier'], $old['framedipaddress'], $old['mac']]);
+        }
+    }
+
     private function reconcileMissingSession(array $old): bool {
         if (!$old['stale'] || !$this->hasUnambiguousIdentity($old)) return false;
         $staleAfter = self::STALE_AFTER_MINUTES;
