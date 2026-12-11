@@ -740,8 +740,8 @@
     var viewerPath = '/cake4/rd_cake/dashboard-viewer/';
     function startViewer(node) {
         var loading = false;
-        function refresh() {
-            if (loading || document.hidden) return;
+        function refresh(force) {
+            if (loading || (document.hidden && force !== true)) return;
             loading = true;
             fetch(viewerPath + 'snapshot.json', {cache:'no-store'}).then(function (response) {
                 if (response.status === 401) {
@@ -758,7 +758,7 @@
                 else node.textContent = 'ไม่สามารถโหลด Dashboard ได้ กำลังลองใหม่';
             }).finally(function () { loading = false; });
         }
-        refresh();
+        refresh(true);
         setInterval(refresh, 5000);
         document.addEventListener('visibilitychange', refresh);
     }

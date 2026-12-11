@@ -25,7 +25,7 @@ final class DashboardViewerController extends AppController
             return $this->response->withStatus(403)->withStringBody('HTTPS required');
         }
         if (!DashboardViewerAccess::load()?->permits($this->request)) {
-            return $this->redirect('/', 303);
+            return $this->response->withStatus(303)->withHeader('Location', '/');
         }
 
         $this->response = $this->response->withHeader(

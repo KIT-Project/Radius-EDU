@@ -6,7 +6,7 @@
     <title>Dashboard Wi-Fi โรงเรียนหนองบัวแดงวิทยา</title>
     <link rel="stylesheet" href="/resources/css/lib/font-awesome.min.css">
     <link rel="stylesheet" href="/resources/css/school-admin.css?v=8">
-    <script defer src="/resources/school-admin.js?v=49"></script>
+    <script defer src="/resources/school-admin.js?v=50"></script>
     <style>
         body { margin: 0; background: #f0f2f7; font: 14px system-ui, sans-serif; }
         .dashboard-viewer-toolbar { display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: 0 16px; background: #eaf0f6; color: #506278; }
