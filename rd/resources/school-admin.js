@@ -675,7 +675,7 @@
                 var username = form.down('#inpUsername');
                 var password = form.down('#inpPassword');
                 username.setFieldLabel('ชื่อผู้ใช้');
-                username.setEmptyText('ชื่อผู้ดูแลระบบ');
+                username.setEmptyText('ชื่อผู้ใช้');
                 password.setFieldLabel('รหัสผ่าน');
                 password.setEmptyText('กรอกรหัสผ่าน');
                 var button = form.down('button[type="submit"]');
@@ -737,8 +737,49 @@
         });
     }
 
+    var viewerPath = '/cake4/rd_cake/dashboard-viewer/';
+    function startViewer(node) {
+        var loading = false;
+        function refresh() {
+            if (loading || document.hidden) return;
+            loading = true;
+            fetch(viewerPath + 'snapshot.json', {cache:'no-store'}).then(function (response) {
+                if (response.status === 401) {
+                    window.location.replace('/');
+                    return null;
+                }
+                if (!response.ok) throw new Error('Dashboard unavailable');
+                return response.json();
+            }).then(function (data) {
+                if (data) render(node,data.users,data.nas,data.profiles,null);
+            }).catch(function () {
+                var status = node.querySelector('[data-school-refresh-error]');
+                if (status) status.hidden = false;
+                else node.textContent = 'ไม่สามารถโหลด Dashboard ได้ กำลังลองใหม่';
+            }).finally(function () { loading = false; });
+        }
+        refresh();
+        setInterval(refresh, 5000);
+        document.addEventListener('visibilitychange', refresh);
+    }
+
     function install() {
-        if (!window.Ext || !Ext.Ajax || !Ext.data || !Ext.data.Store) return false;
+        if (!window.Ext || !Ext.Ajax || !Ext.data || !Ext.data.Store || !Ext.form || !Ext.form.Basic) return false;
+        var submit = Ext.form.Basic.prototype.submit;
+        Ext.form.Basic.prototype.submit = function (options) {
+            if (options && options.url === '/cake4/rd_cake/dashboard/authenticate.json' && options.success) {
+                var onSuccess = options.success;
+                options = Ext.apply({}, options);
+                options.success = function (form, action) {
+                    if (action.result.data && action.result.data.dashboardViewer === true) {
+                        window.location.replace(viewerPath + 'overview');
+                        return;
+                    }
+                    return onSuccess.apply(this, arguments);
+                };
+            }
+            return submit.call(this, options);
+        };
         Ext.Ajax.on('beforerequest', function (connection, options) {
             // Dashboard calculations deliberately continue receiving UTC timestamps.
             if (options.schoolRaw || !/\/(radaccts|radpostauths)\/index(?:-with-span)?\.json(?:\?|$)/.test(options.url || '')) return;
@@ -806,5 +847,7 @@
         populate();
         return true;
     }
-    if (!install()) { var timer = setInterval(function () {if (install()) clearInterval(timer);},10); }
+    var viewer = document.getElementById('school-dashboard-viewer');
+    if (viewer) startViewer(viewer);
+    else if (!install()) { var timer = setInterval(function () {if (install()) clearInterval(timer);},10); }
 }());

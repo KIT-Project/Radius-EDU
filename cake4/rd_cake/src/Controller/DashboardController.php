@@ -2,6 +2,7 @@
 
 namespace App\Controller;
 use App\Controller\AppController;
+use App\Service\DashboardViewerAccess;
 use App\Service\FortiGateWifiSessions;
 
 use Cake\Core\Configure;
@@ -132,6 +133,22 @@ class DashboardController extends AppController{
     public function authenticate(){
 
         $this->request->allowMethod(['post']);
+        $viewer = DashboardViewerAccess::load();
+        if ($viewer && $viewer->matchesUsername($this->request->getData('username'))) {
+            $cookie = $viewer->signIn($this->request);
+            $response = $this->response->withType('json')->withHeader('Cache-Control', 'no-store');
+            if ($cookie === null) {
+                return $response->withStringBody(json_encode([
+                    'success' => false,
+                    'message' => __('Authentication failed'),
+                ]));
+            }
+            return $response->withCookie($cookie)->withStringBody(json_encode([
+                'success' => true,
+                'data' => ['dashboardViewer' => true],
+            ]));
+        }
+
         $authenticationService = $this->Authentication->getAuthenticationService();
         $result                = $authenticationService->getResult();
         
