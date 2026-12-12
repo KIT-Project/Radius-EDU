@@ -4,6 +4,7 @@
     const config = window.schoolPortalConfig || {};
     const form = document.getElementById('loginForm');
     const button = document.getElementById('submitButton');
+    const username = document.getElementById('username');
     const status = document.getElementById('status');
     const retry = document.getElementById('retryLogin');
     // Trigger a fresh HTTP captive-portal challenge. Google can be upgraded to
@@ -154,6 +155,15 @@
             status.textContent = 'ไม่พบข้อมูลเข้าสู่ระบบที่ถูกต้องจาก FortiGate กรุณาเปิดผ่านเครือข่าย Wi-Fi อีกครั้ง';
             return;
         }
+        username.value = username.value.trim();
+        if (!username.value) {
+            event.preventDefault();
+            status.hidden = false;
+            status.classList.add('error');
+            status.setAttribute('role', 'alert');
+            status.textContent = 'กรุณากรอกชื่อผู้ใช้';
+            return;
+        }
         // Navigate this browser tab, including when the portal is embedded in a frame.
         form.target = '_top';
         button.formTarget = '_top';
@@ -167,7 +177,7 @@
         event.preventDefault();
         // Capture the accounting watermark BEFORE credentials reach FortiGate.
         // Never send the password to the portal API.
-        sessionRequest({username: document.getElementById('username').value}).then(function (result) {
+        sessionRequest({username: username.value}).then(function (result) {
             if (typeof result.token === 'string') proofToken = result.token;
         }).catch(function () {
             // Failure to initialize confirmation must not block the native login.

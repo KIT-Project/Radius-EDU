@@ -52,9 +52,13 @@ test('native login POST supplies our continuation, ignoring query redirect overr
     assert.equal(fields.userip, '192.168.23.59');
     assert.equal(fields.username, undefined);
     assert.equal(fields.password, undefined);
+    elements.username.value = ' s12345 ';
+    elements.password.value = ' 0123 ';
     let blocked = false;
     elements.loginForm.listeners.submit({ preventDefault() { blocked = true; } });
     assert.equal(blocked, false);
+    assert.equal(elements.username.value, 's12345');
+    assert.equal(elements.password.value, ' 0123 ');
     assert.equal(elements.submitButton.disabled, true);
     assert.equal(elements.loginForm.target, '_top');
     assert.equal(elements.submitButton.formTarget, '_top');
@@ -76,6 +80,7 @@ test('failed login with a gateway challenge keeps the credential form available'
     const { elements } = page(challenge + '&Auth=Failed');
     assert.equal(elements.loginForm.hidden, false);
     assert.equal(elements.retryLogin.hidden, true);
+    elements.username.value = 's12345';
     elements.loginForm.listeners.submit({ preventDefault() { assert.fail('valid request blocked'); } });
     assert.equal(elements.status.classList.contains('error'), false);
     assert.equal(elements.status.attrs.role, 'status');
@@ -100,6 +105,16 @@ test('browser back restores the submit button and clears the password', () => {
     assert.equal(elements.password.value, '');
 });
 
+test('a username containing only whitespace is not sent to the gateway', () => {
+    const {elements} = page(challenge);
+    elements.username.value = ' \u00a0 ';
+    let prevented = false;
+    elements.loginForm.listeners.submit({preventDefault() { prevented = true; }});
+    assert.equal(prevented, true);
+    assert.equal(elements.status.attrs.role, 'alert');
+    assert.equal(elements.submitButton.disabled, false);
+});
+
 
 test('only completion for the pending login replaces the page and clears credentials', () => {
     const { elements, channels, redirects } = page(challenge);
@@ -107,6 +122,7 @@ test('only completion for the pending login replaces the page and clears credent
     const attempt = continuation.hash.slice(1);
     channels[0].onmessage({ data: { type: 'login-complete', attempt } });
     assert.equal(redirects.length, 0, 'must submit first');
+    elements.username.value = 's12345';
     elements.loginForm.listeners.submit({ preventDefault() {} });
     elements.password.value = 'sensitive';
     channels[0].onmessage({ data: { type: 'login-complete', attempt: 'old-login' } });
@@ -168,7 +184,7 @@ function sessionPage(query, initializeFails = false) {
                 {token: 'signed-fixture-proof'} : {authenticated}};
         }
     });
-    fixture.elements.username.value = 'Teacher';
+    fixture.elements.username.value = ' Teacher ';
     return {...fixture, calls, confirm() {authenticated = true;}, tick: () => tick()};
 }
 const flushPromises = () => new Promise(resolve => setImmediate(resolve));
@@ -184,6 +200,7 @@ test('retry captures accounting baseline before native POST and waits for confir
     assert.equal(fixture.elements.loginForm.submitted, true);
     assert.equal(fixture.calls[0].url, 'https://portal.school/cake4/rd_cake/radaccts/portal-session-status.json');
     assert.equal(fixture.calls[0].options.body, 'username=Teacher');
+    assert.equal(fixture.elements.username.value, 'Teacher');
     await fixture.tick();
     assert.equal(fixture.redirects.length, 0, 'no new session means no redirect');
     assert.equal(fixture.calls[1].options.body, 'token=signed-fixture-proof');
